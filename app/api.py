@@ -6,6 +6,7 @@ DomainError→400、KeyError→404；lifespan 懒建库。
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from app import domain
+from app.mcp_server import mcp
 from app.modules import checkin as checkin_module
 from app.modules import shared_status as shared_status_module
 from app.store import checkins as checkins_store
@@ -24,10 +26,19 @@ from app.store import weekly as weekly_store
 
 _WEB_DIR = Path(__file__).parent / "web"
 
+# MCP streamable-http 子应用（容器部署用；宿主机 stdio 入口不变）。
+# mount("/") + 子应用路径 /mcp：精确命中 /mcp、无重定向；Starlette 不自动跑
+# 被挂载子应用的 lifespan，须在外层 lifespan 显式接力。
+_MCP_APP = mcp.http_app(path="/mcp")
 
-_WEB_DIR = Path(__file__).parent / "web"
 
-app = FastAPI(title="anchor", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    async with _MCP_APP.lifespan(app):
+        yield
+
+
+app = FastAPI(title="anchor", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
 @app.exception_handler(domain.DomainError)
@@ -84,3 +95,8 @@ def api_summary(days: int = 7) -> dict[str, Any]:
         intensities=[p["intensity"] for p in window["timeline"]],
         checkin_dates=[c["checkin_date"] for c in rows],
     )
+
+
+# ---------- MCP streamable-http（容器部署用） ----------
+# 必须挂在路由表最后：Starlette 按注册顺序匹配，mount("/") 在前会吞掉 /api/*。
+app.mount("/", _MCP_APP)
