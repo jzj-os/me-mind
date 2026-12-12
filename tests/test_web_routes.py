@@ -80,6 +80,9 @@ class TestReadOnlyEndpoints:
         assert "Anchor" in resp.text
 
     def test_no_write_endpoints(self, client):
-        """看板只读：写请求一律被拒（405 未实现 / 404 无路由）。"""
-        assert client.post("/api/checkins", json={}).status_code == 405
+        """看板只读：写请求一律被拒（405 未实现 / 404 无路由）。
+
+        MCP 子应用 mount("/") 之后，/api/* 未匹配的写请求会落进子应用返回 404
+        （而非 FastAPI 的 405），拒写语义不变。"""
+        assert client.post("/api/checkins", json={}).status_code in (404, 405)
         assert client.delete("/api/patterns/pt1").status_code in (404, 405)
